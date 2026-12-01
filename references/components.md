@@ -2,7 +2,7 @@
 
 组装脚本自动内联 `review-components.js/.css`，业务脚本在 DOMContentLoaded 后使用 `window.ReviewComponents`。组件使用textContent输出业务文本。
 
-- `features(host,{title,groups:[{title,owner,change:'新增|改动|复用',items:[文字],rule,target:页面ID}],foundation})`：真实功能结构卡片及层级。不能仅用同名标题和正文段落代替。
+- `features(host,{title,groups:[{title,owner,change:'新增|改动|复用',items:[文字或节点],rule,target:页面ID}],foundation})`：左到右的树状功能结构。节点可用 `{title,change,children:[...]}` 递归表达多层能力；`items` 仍兼容文字及节点。只在有依据的对应节点标注变更，不能用卡片或段落代替父子层级。
 - `flow(host,{width,height,nodes:[{id,label,x,y,width,height,type:'decision'}],edges:[{from,to,label,path?,labelX?,labelY?}]})`：带方向与判断节点的内联SVG。布局由PRD图决定；多行文字、复杂图或时序图可直接使用其他内联SVG，保留全部语义。组件不会自动推导业务分支。
 - `boards(host,groups,renderScene)`：每组 `{title,description,scenes,returnLabel?}`；每场景 `{id,title,width,height,trigger,note,...业务固定状态}`。`renderScene(scene)`返回共用业务渲染器构造的HTMLElement；禁止重新手写一套静态界面。组件负责分组、箭头与触发说明、原尺寸/概览切换、静态隔离和ID/name去重。多分支不能硬排成线性路径：拆分场景组或自定义布局表达真实连线。
 - `description(host,{'功能说明':文字,'逻辑说明':文字,'交互说明':文字,'备注':文字})`：当前业务页专属说明。商家端、内部平台、详情共用视口时，在每次业务页变化后重新提供对应说明。

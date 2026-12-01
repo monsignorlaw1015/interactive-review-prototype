@@ -93,6 +93,7 @@ try {
   const audit=await evaluate(`(()=>({features:document.querySelectorAll('.rc-feature').length,boards:document.querySelectorAll('.rc-board').length,edges:document.querySelectorAll('.rc-edge').length,wide:[...document.querySelectorAll('.review-product-stage')].filter(x=>{const p=x.closest('[data-review-panel]'),active=p?.classList.contains('review-current');p?.classList.add('review-current');const bad=x.querySelector('.prototype-viewport')?.getBoundingClientRect().width>x.clientWidth+1;if(!active)p?.classList.remove('review-current');return bad}).length,actions:[...document.querySelectorAll('.prototype-viewport [data-review-test-action]')].map(x=>x.dataset.reviewTestAction)}))()`);
   const featureStyle=await evaluate(`(()=>{const card=document.querySelector('.rc-feature')?.closest('.review-diagram-card');return card&&getComputedStyle(card).backgroundColor==='rgb(255, 255, 255)'})()`);
   if(!featureStyle)throw Error('功能结构缺少白底图卡');
+  if(!await evaluate(`!!document.querySelector('.rc-feature-map .rc-tree .rc-tree-branches .rc-feature')`))throw Error('功能结构须使用树状层级组件');
   const oldNames=await evaluate(`[...document.querySelectorAll('[data-review-panel]')].filter(p=>/功能.*(改动总览|变更范围)/.test(p.dataset.reviewTitle||'')).map(p=>p.dataset.reviewTitle)`);
   if(oldNames.length)throw Error('功能结构目录与页标题应使用「功能结构」，变更标在图内');
   const wrongTheme=await evaluate(`[...document.querySelectorAll('svg[data-prd-diagram-index]')].some(s=>s.getAttribute('data-review-diagram-theme')!=='review-blue-v1')`);

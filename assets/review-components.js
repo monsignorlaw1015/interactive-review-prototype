@@ -3,8 +3,16 @@
  const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
  const route=(text,id)=>{const a=el('a','rc-route',text);a.href='#'+encodeURIComponent(id);a.dataset.reviewLink=id;return a};
  function features(host,spec){
-  host.classList.add('review-diagram-card','rc-feature-map');host.replaceChildren();const root=el('div','rc-feature-root',spec.title);host.append(root);const branches=el('div','rc-features');host.append(branches);
-  for(const item of spec.groups){const card=el('article','rc-feature');const meta=el('div','rc-feature-meta');meta.append(el('small','',item.owner||''));if(item.change)meta.append(el('span','rc-feature-badge',item.change));card.append(meta,el('h3','',item.title));const list=el('ul');for(const text of item.items||[])list.append(el('li','',text));card.append(list);if(item.rule)card.append(el('p','rc-rule',item.rule));if(item.target)card.append(route('查看对应页面 ↗',item.target));branches.append(card)}
+  host.classList.add('review-diagram-card','rc-feature-map');host.replaceChildren();
+  const tree=el('div','rc-tree'),root=el('div','rc-feature-root',spec.title),branches=el('div','rc-tree-branches');tree.append(root,branches);host.append(tree);
+  function node(item,top=false){
+   if(typeof item==='string')item={title:item};
+   const row=el('div',top?'rc-tree-row rc-feature':'rc-tree-row'),label=el('div',top?'rc-tree-label rc-tree-primary':'rc-tree-label');
+   label.append(el('span','',item.title));if(item.change)label.append(el('span','rc-feature-badge',item.change));if(item.owner)label.append(el('small','rc-tree-owner',item.owner));if(item.target)label.append(route('查看页面 ↗',item.target));row.append(label);
+   const children=item.children||item.items||[];if(children.length){const sub=el('div','rc-tree-children');for(const child of children)sub.append(node(child));row.append(sub)}
+   if(item.rule)label.append(el('div','rc-rule',item.rule));return row;
+  }
+  for(const item of spec.groups||[])branches.append(node(item,true));
   if(spec.foundation)host.append(el('p','rc-foundation',spec.foundation));
  }
  function description(host,sections){host.replaceChildren();for(const title of ['功能说明','逻辑说明','交互说明','备注']){if(!sections[title])continue;const box=el('div','prd-section');box.append(el('h3','prd-section__title',title),el('p','',sections[title]));host.append(box)}}
