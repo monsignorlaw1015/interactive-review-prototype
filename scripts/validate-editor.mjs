@@ -157,6 +157,19 @@ try {
     }
     return plan;
   };
+  const editorOutlines = await evaluate(`(() => {
+    const sample = document.querySelector('.review-requirements-card h2[data-proto-edit], .prd-panel p[data-proto-edit]:not(:has(*))');
+    if (!sample) throw Error('缺少可检查编辑态描边的说明标题');
+    const outline = () => getComputedStyle(sample).outlineStyle;
+    const reading = outline();
+    document.querySelector('.proto-editor-launcher').click();
+    const editing = outline();
+    document.querySelector('[data-action="done"]').click();
+    return [reading, editing, outline()];
+  })()`);
+  if (editorOutlines.join() !== 'none,dashed,none') {
+    throw Error('阅读、编辑、完成编辑的说明标题描边异常：' + editorOutlines.join('、'));
+  }
   const initialCopy = await evaluate('(' + inspectReviewCopy.toString() + ')()');
   if (initialCopy.issues.length) throw Error(initialCopy.issues.join('；'));
   const editPlan = await evaluate('(' + collectPlan.toString() + ')()');

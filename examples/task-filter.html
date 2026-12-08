@@ -1151,7 +1151,7 @@ li[data-target].is-highlight {
     .proto-editor-toolbar.proto-editor-actions{display:flex;left:auto;right:18px;transform:none}body.proto-editor-active .proto-editor-toolbar{display:flex}body.proto-editor-active [data-action="edit"]{display:none}
     @media(max-width:620px){body.proto-editor-active .proto-editor-toolbar:not(.proto-editor-actions){bottom:76px}}
     .proto-editor-toolbar button{height:34px;padding:0 13px;border:1px solid #d1d5db;border-radius:6px;background:#fff;color:#0a2540;font:500 13px/1 system-ui,sans-serif;cursor:pointer}.proto-editor-toolbar .primary{color:#fff;border-color:#635bff;background:#635bff}.proto-editor-toolbar .danger{color:#b42318}.proto-editor-status{padding:0 6px;color:#6b7280;white-space:nowrap}
-    body.proto-editor-active ${editableSelector}{outline:1px dashed rgb(99 91 255/.48);outline-offset:3px;cursor:text}body.proto-editor-active ${editableSelector}:hover,body.proto-editor-active ${editableSelector}:focus{outline:2px solid #635bff;background:rgb(238 240 255/.72)}
+    body.proto-editor-active :is(${editableSelector}){outline:1px dashed rgb(99 91 255/.48);outline-offset:3px;cursor:text}body.proto-editor-active :is(${editableSelector}):hover,body.proto-editor-active :is(${editableSelector}):focus{outline:2px solid #635bff;background:rgb(238 240 255/.72)}
     @media print{.proto-editor-launcher,.proto-editor-toolbar{display:none!important}}
   `;
 
