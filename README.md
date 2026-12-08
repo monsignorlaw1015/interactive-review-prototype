@@ -100,3 +100,5 @@ node "<skill-dir>/scripts/verify.mjs" "/path/prototype.html" "/path/PRD.md" "/pa
 ## 许可
 
 本仓库原创代码及文档采用 MIT，见 LICENSE。npm 第三方依赖保留各自许可证。发布示例应使用虚构数据，用户提供的 PRD、截图和业务素材由其自行确认分享权限。
+
+查看[更新记录](CHANGELOG.md)。
