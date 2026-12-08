@@ -1073,20 +1073,23 @@ li[data-target].is-highlight {
 (() => {
   const currentScript = document.currentScript;
   if (currentScript) currentScript.dataset.protoEditorRuntime = '';
-  const editableSelector = '[data-proto-edit]';
-  const storageKey = `proto-gen:draft:${location.pathname}:${document.title}`;
+  // Text edits replace text only on leaf nodes; rich containers keep their child markup.
+  const editableSelector = '[data-proto-edit-attr][data-proto-edit], [data-proto-edit]:not(:has(*))';
+  let storageKey = `proto-gen:draft:${location.pathname}:${document.title}`;
   const original = new Map();
   let editing = false;
   let dirty = false;
-
-  const autoScopeSelector = '.prototype-viewport, .macos-window, .mobile-frame, .prd-panel';
+  let fileHandle = null;
+  let embedded = {};
+  let patchData = {};
+  const autoScopeSelector = '.prototype-viewport, .macos-window, .mobile-frame, .prd-panel, .rc-static-ui, [data-review-panel="requirements"]';
   const autoExcludeSelector = [
     '.proto-nav', '.toc-sidebar', '.section-label', '.flow-overview',
     '[data-proto-editor-ui]', 'script', 'style', 'svg', 'path', 'defs'
   ].join(',');
 
   const stablePath = el => {
-    const section = el.closest('[id^="section-"]');
+    const section = el.closest('[data-review-panel][id], [id^="section-"]');
     const parts = [];
     let node = el;
     while (node && node !== section) {
@@ -1121,7 +1124,7 @@ li[data-target].is-highlight {
 
       const elements = [...scope.querySelectorAll('*')].filter(el => {
         if (el.matches(autoExcludeSelector) || el.closest(autoExcludeSelector)) return false;
-        if (el.hasAttribute('data-proto-edit') || ['INPUT', 'TEXTAREA', 'SELECT', 'OPTION'].includes(el.tagName)) return false;
+        if (el.matches(editableSelector) || ['INPUT', 'TEXTAREA', 'SELECT', 'OPTION'].includes(el.tagName)) return false;
         return [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
       });
 
@@ -1144,9 +1147,9 @@ li[data-target].is-highlight {
   };
 
   const css = `
-    .proto-editor-launcher{position:fixed;right:18px;bottom:18px;z-index:2147483640;height:38px;padding:0 15px;border:0;border-radius:999px;color:#fff;background:#635bff;font:600 13px/1 system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 24px rgb(99 91 255/.28)}
     .proto-editor-toolbar{position:fixed;left:50%;bottom:18px;z-index:2147483641;display:none;align-items:center;gap:8px;padding:8px;border:1px solid #dfe3e8;border-radius:10px;background:rgb(255 255 255/.96);box-shadow:0 12px 36px rgb(10 37 64/.18);transform:translateX(-50%);backdrop-filter:blur(12px);font:13px/1 system-ui,sans-serif}
-    body.proto-editor-active .proto-editor-toolbar{display:flex}body.proto-editor-active .proto-editor-launcher{display:none}
+    .proto-editor-toolbar.proto-editor-actions{display:flex;left:auto;right:18px;transform:none}body.proto-editor-active .proto-editor-toolbar{display:flex}body.proto-editor-active [data-action="edit"]{display:none}
+    @media(max-width:620px){body.proto-editor-active .proto-editor-toolbar:not(.proto-editor-actions){bottom:76px}}
     .proto-editor-toolbar button{height:34px;padding:0 13px;border:1px solid #d1d5db;border-radius:6px;background:#fff;color:#0a2540;font:500 13px/1 system-ui,sans-serif;cursor:pointer}.proto-editor-toolbar .primary{color:#fff;border-color:#635bff;background:#635bff}.proto-editor-toolbar .danger{color:#b42318}.proto-editor-status{padding:0 6px;color:#6b7280;white-space:nowrap}
     body.proto-editor-active ${editableSelector}{outline:1px dashed rgb(99 91 255/.48);outline-offset:3px;cursor:text}body.proto-editor-active ${editableSelector}:hover,body.proto-editor-active ${editableSelector}:focus{outline:2px solid #635bff;background:rgb(238 240 255/.72)}
     @media print{.proto-editor-launcher,.proto-editor-toolbar{display:none!important}}
@@ -1156,16 +1159,15 @@ li[data-target].is-highlight {
   style.dataset.protoEditorUi = '';
   style.textContent = css;
 
-  const launcher = document.createElement('button');
-  launcher.type = 'button';
-  launcher.className = 'proto-editor-launcher';
-  launcher.dataset.protoEditorUi = '';
-  launcher.textContent = '编辑文案';
+  const outside = document.createElement('div');
+  outside.className = 'proto-editor-toolbar proto-editor-actions';
+  outside.dataset.protoEditorUi = '';
+  outside.innerHTML = '<button type="button" class="primary proto-editor-launcher" data-action="edit">编辑</button><button type="button" data-action="export">导出</button>';
 
   const toolbar = document.createElement('div');
   toolbar.className = 'proto-editor-toolbar';
   toolbar.dataset.protoEditorUi = '';
-  toolbar.innerHTML = '<span class="proto-editor-status">尚未修改</span><button type="button" data-action="done">完成编辑</button><button type="button" class="danger" data-action="reset">恢复初稿</button><button type="button" class="primary" data-action="export">导出评审版</button>';
+  toolbar.innerHTML = '<span class="proto-editor-status" role="status">尚未修改</span><button type="button" data-action="reset">恢复</button><button type="button" data-action="save">保存到现有文件</button><button type="button" class="primary" data-action="done">完成编辑</button>';
 
   const getValue = el => {
     const attr = el.dataset.protoEditAttr;
@@ -1194,7 +1196,7 @@ li[data-target].is-highlight {
   const loadDraft = () => {
     try {
       const patch = JSON.parse(localStorage.getItem(storageKey));
-      applyPatch(patch);
+      patchData = {...embedded, ...(patch || {})};
       dirty = !!patch && Object.keys(patch).length > 0;
     } catch (error) { console.warn('proto-gen: 无法恢复文案草稿', error); }
   };
@@ -1202,10 +1204,13 @@ li[data-target].is-highlight {
   const saveValue = (key, value) => {
     let patch = {};
     try { patch = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch {}
+    patch = {...patchData, ...patch};
     patch[key] = value;
-    localStorage.setItem(storageKey, JSON.stringify(patch));
+    patchData = patch;
+    try { localStorage.setItem(storageKey, JSON.stringify(patch)); } catch {}
     dirty = true;
-    status('已自动保存');
+    status('已保存至浏览器');
+
   };
 
   const setEditing = enabled => {
@@ -1217,42 +1222,63 @@ li[data-target].is-highlight {
         el.spellcheck = false;
       }
     });
-    status(dirty ? '修改已保存' : '尚未修改');
+    status(dirty ? '已保存至浏览器' : '尚未修改');
   };
 
   const reset = () => {
-    if (!confirm('恢复 AI 初稿？当前文案修改将被清除。')) return;
+    if (!confirm('恢复到打开文件时的文案？')) return;
     original.forEach((value, key) => peers(key).forEach(el => setValue(el, value)));
     localStorage.removeItem(storageKey);
+    patchData = {...embedded};
+    applyPatch(patchData);
     dirty = false;
     status('已恢复初稿');
   };
 
-  const exportReview = () => {
+  const makeHtml = () => {
     const clone = document.documentElement.cloneNode(true);
-    clone.querySelectorAll('[data-proto-editor-ui],[data-proto-editor-runtime]').forEach(el => el.remove());
-    clone.querySelectorAll(editableSelector).forEach(el => {
-      el.removeAttribute('contenteditable');
-      el.removeAttribute('spellcheck');
-    });
+    clone.querySelectorAll('[data-proto-editor-ui]').forEach(el => el.remove());
+    clone.querySelectorAll(editableSelector).forEach(el => { el.removeAttribute('contenteditable'); el.removeAttribute('spellcheck'); });
     clone.querySelector('body')?.classList.remove('proto-editor-active');
-    const html = '<!doctype html>\n' + clone.outerHTML;
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${document.title.replace(/[\\/:*?"<>|]/g, '-') || 'prototype'}-评审版.html`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    status('评审版已导出');
+    clone.querySelector('#proto-edit-snapshot')?.remove();
+    const snapshot = document.createElement('script');
+    snapshot.type = 'application/json'; snapshot.id = 'proto-edit-snapshot';
+    snapshot.textContent = JSON.stringify(patchData).replace(/</g, '\\u003c');
+    clone.querySelector('head').append(snapshot);
+    return '<!doctype html>\n' + clone.outerHTML;
   };
+  const downloadHtml = () => {
+    const url = URL.createObjectURL(new Blob([makeHtml()], {type:'text/html;charset=utf-8'}));
+    const link = document.createElement('a'); link.href = url;
+    link.download = `${document.title.replace(/[\\/:*?"<>|]/g, '-') || 'prototype'}.html`;
+    link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status('已发起导出');
+  };
+  const saveFile = async () => {
+    if (!window.showOpenFilePicker) { status('当前环境不支持写回，请使用导出'); return; }
+    try {
+      if (!fileHandle) {
+        status('请选择要写回的现有 HTML');
+        const [selected] = await window.showOpenFilePicker({types:[{description:'HTML',accept:{'text/html':['.html','.htm']}}], excludeAcceptAllOption:true});
+        if (location.protocol === 'file:' && selected.name !== decodeURIComponent(location.pathname.split('/').pop())) {
+          status('请选择当前打开的 HTML 文件');
+          return;
+        }
+        fileHandle = selected;
+      }
+      const writable = await fileHandle.createWritable(); await writable.write(makeHtml()); await writable.close();
+      dirty = false; status('已保存到文件');
+    } catch (error) { if (error.name !== 'AbortError') status('保存失败，请使用导出'); }
+  };
+  outside.addEventListener('click', event => { if(event.target.dataset.action === 'edit') setEditing(true); if(event.target.dataset.action === 'export') downloadHtml(); });
 
-  launcher.addEventListener('click', () => setEditing(true));
+
   toolbar.addEventListener('click', event => {
     const action = event.target.dataset.action;
+    if (action === 'save') saveFile();
     if (action === 'done') setEditing(false);
     if (action === 'reset') reset();
-    if (action === 'export') exportReview();
+
   });
 
   document.addEventListener('input', event => {
@@ -1274,14 +1300,23 @@ li[data-target].is-highlight {
     saveValue(el.dataset.protoEdit, value.trim());
   }, true);
 
-  const refresh = () => { autoBind(); captureOriginal(); loadDraft(); if(editing) setEditing(true); };
+  const refresh = () => { autoBind(); captureOriginal(); applyPatch(patchData); if(editing) setEditing(true); };
   let queued=false;
   const init = () => {
+    const snapshot = document.getElementById('proto-edit-snapshot')?.textContent;
+    if (snapshot) {
+      try { embedded = JSON.parse(snapshot); } catch {}
+      let revision = 0;
+      for (const char of snapshot) revision = (Math.imul(31, revision) + char.codePointAt(0)) | 0;
+      storageKey += ':' + revision.toString(36);
+    }
+    patchData = {...embedded};
     autoBind();
     captureOriginal();
     loadDraft();
+    applyPatch(patchData);
     document.head.append(style);
-    document.body.append(launcher, toolbar);
+    document.body.append(toolbar, outside);
     document.addEventListener('proto:rendered',refresh);
     const observer=new MutationObserver(records=>{
       const added=records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1&&!n.closest('[data-proto-editor-ui]')&&(n.matches(autoScopeSelector)||n.querySelector(autoScopeSelector)||n.closest(autoScopeSelector))));
@@ -1305,7 +1340,15 @@ html{scroll-padding-top:88px}body{display:block!important;padding:0!important;ma
 .review-product-stage .prototype-viewport[data-device=desktop]{min-width:0;width:100%;max-width:none}
 .review-layout{grid-template-columns:206px minmax(0,1fr)}.review-header>strong{font-size:16px;font-weight:650}
 
-.rc-feature-root{padding:16px 25px;background:#edf4ff;border:1px solid #b7cfee;border-radius:7px;width:max-content;margin:0 auto 30px;font-weight:600}.rc-features{display:flex;gap:20px;flex-wrap:wrap;border-top:1px solid #c6d6e9;padding-top:20px}.rc-feature{flex:1 1 240px;border:1px solid #dce4ef;border-radius:9px;background:white;padding:20px;position:relative}.rc-feature:before{content:'';position:absolute;top:-21px;left:50%;height:20px;border-left:1px solid #c6d6e9}.rc-feature small,.rc-rule{color:#73839a;font-size:12px;line-height:1.8}.rc-feature h3{font-size:18px}.rc-feature li{font-size:13px;line-height:1.9}.rc-route{font-size:12px;color:#246cc4}.rc-foundation{padding:16px;background:#f5f7fb;border:1px dashed #d6dfeb;font-size:12px}.rc-board-tools{text-align:right;margin-bottom:18px;font-size:12px}.rc-board-row{display:flex;align-items:flex-start;min-width:min-content}.rc-board{flex:none}.rc-board header{display:flex;justify-content:space-between;gap:15px;align-items:center;font-size:13px;margin:15px 0}.rc-board button,.rc-board-tools select{padding:6px 10px;background:white;border:1px solid #d5dfe9;border-radius:5px;font-size:11px}.rc-frame{position:relative;overflow:hidden;border:1px solid #dde3ee;border-radius:7px}.rc-static-ui{transform-origin:0 0;pointer-events:none;position:absolute;top:0;left:0;overflow:hidden;background:white}.proto-editor-active .rc-static-ui{pointer-events:auto}.rc-board-note{max-width:560px;padding:12px;background:#fffbef;border-left:3px solid #dfc274;font-size:12px;line-height:1.8}.rc-edge{width:150px;flex:none;padding:180px 12px 0;box-sizing:border-box;text-align:center;font-size:12px;color:#aa5c50}.rc-arrow{height:1px;background:#c47970;position:relative;margin-top:16px}.rc-arrow:after{content:'▶';position:absolute;right:-3px;top:-8px;font-size:11px}.rc-return{color:#aa5c50;font-size:12px}.rc-flow-node{fill:#f6f9ff;stroke:#7da9e9;stroke-width:1.5}.rc-flow-edge{fill:none;stroke:#7188aa;stroke-width:1.5}.review-flow svg text{font-size:14px;fill:#303741}.rc-static-ui .proto-change-mark{outline:3px solid #ff4f59;outline-offset:2px}
+.review-diagram-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px;padding:6px;background:#edf2f8;border-radius:10px;width:fit-content;max-width:100%}.review-diagram-tabs button{border:0;border-radius:7px;background:transparent;color:#52627a;padding:9px 14px;font:inherit;font-size:13px;cursor:pointer}.review-diagram-tabs button.active{background:#fff;color:#1767c5;box-shadow:0 1px 4px #1a35541a;font-weight:600}
+
+.review-requirements-card > section + section{margin-top:24px;padding-top:24px;border-top:1px solid #e0e5ed}
+.review-requirements-card h2{margin:0 0 8px;font-size:17px}
+.review-requirements-card p,.review-requirements-card ul{margin:0;line-height:1.7}
+.review-requirements-card ul{padding-inline-start:20px}
+.review-requirements-card li + li{margin-top:6px}
+
+.rc-feature-map{overflow-x:auto}.rc-tree{display:flex;align-items:center;width:max-content;min-width:0;padding:16px 0}.rc-feature-root{flex:none;padding:14px 20px;background:#edf4ff;border:1px solid #b7cfee;border-radius:7px;font-weight:600;white-space:nowrap}.rc-tree-branches,.rc-tree-children{position:relative;display:flex;flex-direction:column;justify-content:center;margin-left:32px;padding-left:28px;border-left:1px solid #c5d6ec}.rc-tree-branches:before,.rc-tree-children:before{content:'';position:absolute;right:100%;top:50%;width:32px;border-top:1px solid #c5d6ec}.rc-tree-row{position:relative;display:flex;align-items:center;margin:6px 0}.rc-tree-row:before{content:'';position:absolute;right:100%;top:50%;width:28px;border-top:1px solid #c5d6ec}.rc-tree-label{white-space:nowrap;padding:7px 0;font-size:14px;color:#303e53}.rc-tree-primary{min-width:150px;padding:10px 14px;background:#f4f8ff;border:1px solid #c9daf2;border-radius:7px;font-weight:600}.rc-feature-badge{display:inline-block;margin-left:8px;padding:2px 6px;border-radius:4px;background:#e5efff;color:#236fd3;font-size:12px;font-weight:400}.rc-tree-owner,.rc-rule{color:#73839a;font-size:12px;line-height:1.8}.rc-tree-owner{margin-left:8px}.rc-route{font-size:12px;color:#246cc4}.rc-foundation{padding:16px;background:#f5f7fb;border:1px dashed #d6dfeb;font-size:12px}.rc-board-tools{text-align:right;margin-bottom:18px;font-size:12px}.rc-board-row{display:flex;align-items:flex-start;min-width:min-content}.rc-board{flex:none}.rc-board header{display:flex;justify-content:space-between;gap:15px;align-items:center;font-size:13px;margin:15px 0}.rc-board button,.rc-board-tools select{padding:6px 10px;background:white;border:1px solid #d5dfe9;border-radius:5px;font-size:11px}.rc-frame{position:relative;overflow:hidden;border:1px solid #dde3ee;border-radius:7px}.rc-static-ui{transform-origin:0 0;pointer-events:none;position:absolute;top:0;left:0;overflow:hidden;background:white}.proto-editor-active .rc-static-ui{pointer-events:auto}.rc-board-note{max-width:560px;padding:12px;background:#fffbef;border-left:3px solid #dfc274;font-size:12px;line-height:1.8}.rc-edge{width:150px;flex:none;padding:180px 12px 0;box-sizing:border-box;text-align:center;font-size:12px;color:#aa5c50}.rc-arrow{height:1px;background:#c47970;position:relative;margin-top:16px}.rc-arrow:after{content:'▶';position:absolute;right:-3px;top:-8px;font-size:11px}.rc-return{color:#aa5c50;font-size:12px}.rc-flow-node{fill:#f6f9ff;stroke:#7da9e9;stroke-width:1.5}.rc-flow-edge{fill:none;stroke:#7188aa;stroke-width:1.5}.review-flow svg text{font-size:14px;fill:#303741}.rc-static-ui .proto-change-mark{outline:1px solid rgba(225,75,75,.38);outline-offset:2px}
 
 .rc-feature-map{background:#fff}.rc-feature-meta{display:flex;justify-content:space-between;align-items:center;gap:12px}.rc-feature-badge{background:#edf4ff;color:#3477c7;padding:3px 8px;border-radius:4px;font-size:12px}
 
@@ -1318,11 +1361,10 @@ html{scroll-padding-top:88px}body{display:block!important;padding:0!important;ma
 <nav data-review-nav="static" hidden><a href="#static-boards" data-review-link="static-boards">页面与关键状态</a></nav>
 <nav data-review-nav="demo" hidden><a href="#section-entry" data-review-link="section-entry">页面入口</a><!-- 仅保留必要页面/角色入口 --></nav></aside>
 <main class="review-content"><h1 class="review-heading" data-review-heading></h1>
-<section id="requirements" data-review-panel="requirements" data-review-title="需求说明"><h2>需求背景</h2><p>任务列表已有数据，需要按任务状态快速定位任务。</p><h2>功能说明</h2><p>选择状态后点击查询，更新任务列表及结果数量；重置恢复全部。点击任务标题可查看详情，关闭后保留筛选条件。</p></section>
-<section id="feature-structure" data-review-panel="requirements" data-review-title="功能结构"><div id="features"></div></section>
-<section id="business-flow" data-review-panel="requirements" data-review-title="业务流程"><div id="flow-fixture" class="review-flow"></div></section>
+<section id="requirements-description" data-review-panel="requirements" data-review-title="需求说明"><div class="review-diagram-card review-requirements-card"><section><h2>功能说明</h2><p>按<strong>任务状态</strong>筛选列表。</p></section></div></section>
+<section id="requirements" data-review-panel="requirements" data-review-title="功能结构"><div id="features"></div><div id="flow-fixture" class="review-flow"></div></section>
 <section id="static-boards" data-review-panel="static" data-review-title="页面原型"><div id="board-fixture"></div></section>
-<section id="section-entry" data-review-panel="demo" data-review-title="任务列表"><div class="review-page-row"><div class="review-product-stage"><div class="prototype-viewport" data-device="desktop" id="live-fixture" style="width:100%;min-height:540px"></div></div><aside class="prd-panel"><h3>功能说明</h3><p data-proto-edit="description.fixture">按任务状态筛选列表，快速定位待处理事项。</p><h3>逻辑说明</h3><p>默认展示全部任务。选择状态后点击查询，更新列表及结果数量；重置恢复全部。</p><h3>交互说明</h3><p>点击任务标题查看详情；关闭后保留当前筛选条件。</p><h3>备注</h3><p>全部为虚构数据；演示不连接业务服务。</p></aside></div></section>
+<section id="section-entry" data-review-panel="demo" data-review-title="任务列表"><div class="review-page-row"><div class="review-product-stage"><div class="prototype-viewport" data-device="desktop" id="live-fixture" style="width:100%;min-height:540px"></div></div><aside class="prd-panel"><div class="prd-section"><h3 class="prd-section__title">功能说明</h3><p data-proto-edit="description.fixture">按任务状态筛选列表，快速定位待处理事项。</p></div><div class="prd-section"><h3 class="prd-section__title">逻辑说明</h3><p>默认展示全部任务。选择状态后点击查询，更新列表及结果数量；重置恢复全部。</p></div><div class="prd-section"><h3 class="prd-section__title">交互说明</h3><p>点击任务标题查看详情；关闭后保留当前筛选条件。</p></div><div class="prd-section"><h3 class="prd-section__title">备注</h3><p>全部为虚构数据；演示不连接业务服务。</p></div></aside></div></section>
 </main></div>
 <script>
 const tasks=[['整理用户访谈','产品研究','待处理','2026-11-18'],['检查原型交互','需求评审','进行中','2026-11-19'],['确认发布清单','版本管理','已完成','2026-11-20'],['更新帮助文档','内容维护','待处理','2026-11-21']];
@@ -1338,24 +1380,37 @@ ReviewComponents.boards(document.getElementById('board-fixture'),[{title:'按状
 });</script>
 <!-- @review-shell:js:start -->
 <script>
+
 (()=>{
  function boot(){
   const all=s=>[...document.querySelectorAll(s)],pages=()=>all('[data-review-panel][id]');
+  function diagramGroups(){
+   for(const group of all('[data-review-diagram-group]')){
+    group.querySelector(':scope > .review-diagram-tabs')?.remove();
+    const items=[...group.querySelectorAll(':scope > [data-review-diagram-item]')];
+    if(items.length<2){items.forEach(item=>item.hidden=false);continue;}
+    const tabs=document.createElement('div');tabs.className='review-diagram-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','业务图示');
+    const select=(index)=>{items.forEach((item,i)=>{item.hidden=i!==index;const button=tabs.children[i];button.classList.toggle('active',i===index);button.setAttribute('aria-selected',String(i===index));button.tabIndex=i===index?0:-1})};
+    items.forEach((item,i)=>{const button=document.createElement('button');button.type='button';button.setAttribute('role','tab');button.textContent=item.dataset.reviewDiagramItem||`图 ${i+1}`;button.addEventListener('click',()=>select(i));tabs.append(button)});
+    group.prepend(tabs);select(0);
+   }
+  }
+  diagramGroups();
   function navigation(){for(const nav of all('[data-review-nav]')){nav.replaceChildren();for(const page of pages().filter(p=>p.dataset.reviewPanel===nav.dataset.reviewNav)){const a=document.createElement('a');a.href='#'+encodeURIComponent(page.id);a.dataset.reviewLink=page.id;a.textContent=page.dataset.reviewTitle||page.id;nav.append(a)}}}
   function show(id){
    const available=pages();if(!available.length)return;
    const page=available.find(p=>p.id===id)||available.find(p=>p.dataset.reviewPanel==='requirements')||available[0];
-   navigation();available.forEach(p=>p.classList.toggle('review-current',p===page));
+   navigation();available.forEach(p=>p.classList.toggle('review-current',p===page||(page.dataset.reviewPanel==='requirements'&&p.dataset.reviewPanel==='requirements')));
    all('[data-review-tab]').forEach(t=>{const on=t.dataset.reviewTab===page.dataset.reviewPanel;t.classList.toggle('active',on);t.setAttribute('aria-selected',String(on))});
    all('[data-review-nav]').forEach(n=>n.hidden=n.dataset.reviewNav!==page.dataset.reviewPanel);
    all('[data-review-link]').forEach(a=>{const on=a.dataset.reviewLink===page.id;a.classList.toggle('active',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
-   const title=document.querySelector('[data-review-heading]');if(title)title.textContent=page.dataset.reviewTitle||page.id;
-   history.replaceState(null,'','#'+encodeURIComponent(page.id));window.scrollTo({top:0,behavior:'instant'});
+   const title=document.querySelector('[data-review-heading]');if(title)title.textContent=page.dataset.reviewPanel==='requirements'?'需求说明':(page.dataset.reviewTitle||page.id);
+   history.replaceState(null,'','#'+encodeURIComponent(page.id));if(page.dataset.reviewPanel==='requirements'&&page.id!=='requirements-description')page.scrollIntoView({behavior:'instant',block:'start'});else window.scrollTo({top:0,behavior:'instant'});
    document.dispatchEvent(new CustomEvent('review:pagechange',{detail:{id:page.id,panel:page.dataset.reviewPanel}}));
   }
   document.addEventListener('click',e=>{const tab=e.target.closest('[data-review-tab]');if(tab){e.preventDefault();const p=pages().find(p=>p.dataset.reviewPanel===tab.dataset.reviewTab);if(p)show(p.id);return}const link=e.target.closest('[data-review-link]');if(link){e.preventDefault();show(link.dataset.reviewLink)}});
   const route=()=>{let id;try{id=decodeURIComponent(location.hash.slice(1))}catch{id=''}show(id)};
-  window.addEventListener('hashchange',route);route();
+  window.addEventListener('hashchange',route);route(); window.addEventListener('scroll',()=>{const visible=pages().filter(p=>p.dataset.reviewPanel==='requirements'&&p.classList.contains('review-current'));if(!visible.length)return;let current=visible[0];for(const p of visible)if(p.getBoundingClientRect().top<=200)current=p;document.querySelectorAll('[data-review-nav="requirements"] [data-review-link]').forEach(a=>{const on=a.dataset.reviewLink===current.id;a.classList.toggle('active',on);if(on)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current')})},{passive:true});
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 })();
@@ -1365,8 +1420,16 @@ ReviewComponents.boards(document.getElementById('board-fixture'),[{title:'按状
  const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
  const route=(text,id)=>{const a=el('a','rc-route',text);a.href='#'+encodeURIComponent(id);a.dataset.reviewLink=id;return a};
  function features(host,spec){
-  host.classList.add('review-diagram-card','rc-feature-map');host.replaceChildren();const root=el('div','rc-feature-root',spec.title);host.append(root);const branches=el('div','rc-features');host.append(branches);
-  for(const item of spec.groups){const card=el('article','rc-feature');const meta=el('div','rc-feature-meta');meta.append(el('small','',item.owner||''));if(item.change)meta.append(el('span','rc-feature-badge',item.change));card.append(meta,el('h3','',item.title));const list=el('ul');for(const text of item.items||[])list.append(el('li','',text));card.append(list);if(item.rule)card.append(el('p','rc-rule',item.rule));if(item.target)card.append(route('查看对应页面 ↗',item.target));branches.append(card)}
+  host.classList.add('review-diagram-card','rc-feature-map');host.replaceChildren();
+  const tree=el('div','rc-tree'),root=el('div','rc-feature-root',spec.title),branches=el('div','rc-tree-branches');tree.append(root,branches);host.append(tree);
+  function node(item,top=false){
+   if(typeof item==='string')item={title:item};
+   const row=el('div',top?'rc-tree-row rc-feature':'rc-tree-row'),label=el('div',top?'rc-tree-label rc-tree-primary':'rc-tree-label');
+   label.append(el('span','',item.title));if(item.change)label.append(el('span','rc-feature-badge',item.change));if(item.owner)label.append(el('small','rc-tree-owner',item.owner));if(item.target)label.append(route('查看页面 ↗',item.target));row.append(label);
+   const children=item.children||item.items||[];if(children.length){const sub=el('div','rc-tree-children');for(const child of children)sub.append(node(child));row.append(sub)}
+   if(item.rule)label.append(el('div','rc-rule',item.rule));return row;
+  }
+  for(const item of spec.groups||[])branches.append(node(item,true));
   if(spec.foundation)host.append(el('p','rc-foundation',spec.foundation));
  }
  function description(host,sections){host.replaceChildren();for(const title of ['功能说明','逻辑说明','交互说明','备注']){if(!sections[title])continue;const box=el('div','prd-section');box.append(el('h3','prd-section__title',title),el('p','',sections[title]));host.append(box)}}

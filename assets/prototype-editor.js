@@ -7,7 +7,8 @@
 (() => {
   const currentScript = document.currentScript;
   if (currentScript) currentScript.dataset.protoEditorRuntime = '';
-  const editableSelector = '[data-proto-edit]';
+  // Text edits replace text only on leaf nodes; rich containers keep their child markup.
+  const editableSelector = '[data-proto-edit-attr][data-proto-edit], [data-proto-edit]:not(:has(*))';
   let storageKey = `proto-gen:draft:${location.pathname}:${document.title}`;
   const original = new Map();
   let editing = false;
@@ -57,7 +58,7 @@
 
       const elements = [...scope.querySelectorAll('*')].filter(el => {
         if (el.matches(autoExcludeSelector) || el.closest(autoExcludeSelector)) return false;
-        if (el.hasAttribute('data-proto-edit') || ['INPUT', 'TEXTAREA', 'SELECT', 'OPTION'].includes(el.tagName)) return false;
+        if (el.matches(editableSelector) || ['INPUT', 'TEXTAREA', 'SELECT', 'OPTION'].includes(el.tagName)) return false;
         return [...el.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
       });
 

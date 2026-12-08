@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { inspectReviewCopy } from './review-copy.mjs';
 import { findBrowser } from './browser.mjs';
 import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -37,6 +38,8 @@ const freePort = () => new Promise((resolvePort, reject) => {
   });
 });
 const wait = ms => new Promise(resolveWait => setTimeout(resolveWait, ms));
+// 行内元素里的块级节点：多数是某处标签没有闭合，后面的内容被吞进了前面的元素
+const BLOCK_IN_INLINE = 'span div,span table,span ul,span ol,span section,button div,button table,button ul,h1 div,h1 table,h2 div,h2 table,h3 div,h3 table';
 
 const port = await freePort();
 const profileDir = mkdtempSync(join(tmpdir(), 'proto-editor-qa-'));
@@ -115,9 +118,35 @@ try {
   if(bareDiagrams)throw Error('流程/时序/状态图缺少白底卡片容器');
   const badNavigation=await evaluate(`[...document.querySelectorAll('[data-review-nav] [data-review-link]')].filter(a=>!document.getElementById(a.dataset.reviewLink)?.matches('[data-review-panel]')).map(a=>a.textContent)`);
   if(badNavigation.length)throw Error('目录必须指向独立页面，不能指向页内章节：'+badNavigation.join('、'));
-  const navigationWorks=await evaluate(`(()=>{const ids=[...document.querySelectorAll('[data-review-nav] [data-review-link]')].map(a=>a.dataset.reviewLink);for(const id of ids){const a=[...document.querySelectorAll('[data-review-nav] [data-review-link]')].find(x=>x.dataset.reviewLink===id);a.click();const active=[...document.querySelectorAll('[data-review-panel].review-current')];if(active.length!==1||active[0].id!==id||scrollY!==0)return false}return true})()`);
-  if(!navigationWorks)throw Error('目录切换未做到单页显示或切换归顶');
+  const navigationWorks = await evaluate(`(() => {
+    const panels = [...document.querySelectorAll('[data-review-panel]')];
+    const requirements = panels.filter(panel => panel.dataset.reviewPanel === 'requirements');
+    const visible = panel => panel.getClientRects().length > 0 && getComputedStyle(panel).visibility === 'visible';
+    const overviewVisible = () => requirements.length && panels.every(panel =>
+      visible(panel) === requirements.includes(panel));
+    document.querySelector('[data-review-tab="requirements"]')?.click();
+    if (!overviewVisible()) return false;
+    const links = () => [...document.querySelectorAll('[data-review-nav] [data-review-link]')];
+    for (const id of links().map(link => link.dataset.reviewLink)) {
+      const link = links().find(item => item.dataset.reviewLink === id);
+      link.click();
+      const target = document.getElementById(link.dataset.reviewLink);
+      if (requirements.includes(target)) {
+        if (!overviewVisible()) return false;
+        const top = target.getBoundingClientRect().top;
+        if (top < 0 || top >= innerHeight) return false;
+      } else if (!panels.every(panel => visible(panel) === (panel === target)) || scrollY !== 0) {
+        return false;
+      }
+    }
+    return true;
+  })()`);
+  if (!navigationWorks) throw Error('需求概述须连续展示，目录只定位；原型与演示目录各显示目标页');
+  const copy = await evaluate('(' + inspectReviewCopy.toString() + ')()');
+  if (copy.issues.length) throw Error(copy.issues.join('；'));
   if(!audit.features||!audit.boards)throw Error('缺少实际功能结构组件或静态画板组件');
+  const nested=await evaluate(`[...document.querySelectorAll('.prototype-viewport')].flatMap(v=>[...v.querySelectorAll(BLOCK_IN_INLINE)].slice(0,3).map(b=>(v.closest('[data-review-panel]')?.id||'')+'：'+b.parentElement.outerHTML.replace(/\\s+/g,' ').slice(0,90)))`.replace('BLOCK_IN_INLINE',JSON.stringify(BLOCK_IN_INLINE)));
+  if(nested.length)throw Error('产品界面有块级节点嵌在行内元素里，请检查标签是否闭合：'+nested.join('；'));
   if(audit.wide)throw Error('产品视口宽于容器，需适配外层布局，不能用嵌套滚动掩盖');
   if(!audit.actions.length)throw Error('缺少data-review-test-action代表性交互：请标记查询、页签或详情等真实按钮');
   const actionTargets=await evaluate(`[...document.querySelectorAll('.prototype-viewport [data-review-test-action]')].map(x=>({action:x.dataset.reviewTestAction,page:x.closest('[data-review-panel]').id}))`);

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { inspectReviewCopy } from './review-copy.mjs';
 import { findBrowser } from './browser.mjs';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -71,13 +72,19 @@ try {
     pending.set(id, { resolve: resolveSend, reject });
     ws.send(JSON.stringify({ id, method, params }));
   });
-  const evaluate = async expression => {
-    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  const evaluate = async (expression, timeoutMs = 60000) => {
+    let timer;
+    const result = await Promise.race([
+      send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }).finally(() => clearTimeout(timer)),
+      new Promise((resolveTimeout, reject) => { timer = setTimeout(() => reject(new Error('页面脚本执行超时：' + expression.slice(0, 80))), timeoutMs); })
+    ]);
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
     return result.result.value;
   };
 
   await send('Page.enable');
+  // 导出内容直接从页面读取，不依赖浏览器的下载完成事件
+  await send('Browser.setDownloadBehavior', { behavior: 'deny' });
   await send('Page.navigate', { url: pathToFileURL(resolve(htmlPath)).href });
   for (let i = 0; i < 40; i++) {
     if (await evaluate(`!!document.querySelector('.proto-editor-launcher')`)) break;
@@ -150,6 +157,8 @@ try {
     }
     return plan;
   };
+  const initialCopy = await evaluate('(' + inspectReviewCopy.toString() + ')()');
+  if (initialCopy.issues.length) throw Error(initialCopy.issues.join('；'));
   const editPlan = await evaluate('(' + collectPlan.toString() + ')()');
   for (const section of audit.sections) {
     for (const type of ['normal', 'prd']) {
@@ -174,6 +183,13 @@ try {
   persisted.filter(item => !item.passed).forEach(item => failures.push(item.section + ' ' + item.type + ' 文案刷新后未恢复'));
   if (failures.length) throw new Error(failures.join('；'));
 
+  // 调试连接一次返回几 MB 的文本会卡住，大文本留在页面里按片读取
+  const readChunks = async (name, size = 262144) => {
+    const total = await evaluate(`${name}.length`);
+    let text = '';
+    for (let i = 0; i < total; i += size) text += await evaluate(`${name}.slice(${i}, ${i + size})`);
+    return text;
+  };
   const checkExport = async plan => {
     const createObjectURL = URL.createObjectURL;
     let captured;
@@ -184,8 +200,9 @@ try {
       if (!captured) return { error: '未生成导出文件' };
       const html = await captured.text();
       const doc = new DOMParser().parseFromString(html, 'text/html');
+      window.__reviewExportHtml = html;
       return {
-        html,
+        length: html.length,
         missing: plan.filter(item => doc.querySelector('#' + CSS.escape(item.section) + ' [data-proto-edit="' + CSS.escape(item.key) + '"]')?.textContent !== item.marker).map(item => item.section + '/' + item.type),
         tools: doc.querySelectorAll('[data-proto-editor-ui], .proto-editor-launcher, .proto-editor-toolbar').length,
         editAttributes: doc.querySelectorAll('[contenteditable], [spellcheck]').length,
@@ -203,7 +220,7 @@ try {
   if (failures.length) throw new Error(failures.join('；'));
 
   const exportPath = join(profileDir, 'review-export.html');
-  writeFileSync(exportPath, exported.html, 'utf8');
+  writeFileSync(exportPath, await readChunks('window.__reviewExportHtml'), 'utf8');
   const exportUrl = pathToFileURL(realpathSync(exportPath)).href;
   await send('Page.addScriptToEvaluateOnNewDocument', {
     source: `window.__reviewExportErrors = [];
@@ -223,6 +240,10 @@ try {
     await wait(125);
   }
   if (!reopened) throw new Error('导出文件重开超时：' + await evaluate('location.href + " / " + document.readyState'));
+  const reopenedCopy = await evaluate('(' + inspectReviewCopy.toString() + ')()');
+  if (reopenedCopy.issues.length || JSON.stringify(initialCopy.structures) !== JSON.stringify(reopenedCopy.structures)) {
+    throw Error('导出重开后说明标题、正文、列表或强调格式发生变化：' + reopenedCopy.issues.join('；'));
+  }
   const reopenedAudit = await evaluate(`(() => {
     const plan = ${JSON.stringify(editPlan)};
     const snapshot = JSON.parse(document.querySelector('#proto-edit-snapshot')?.textContent || '{}');
