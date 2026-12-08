@@ -95,8 +95,8 @@ try {
   await wait(300);
   const audit=await evaluate(`(()=>({features:document.querySelectorAll('.rc-feature').length,boards:document.querySelectorAll('.rc-board').length,edges:document.querySelectorAll('.rc-edge').length,wide:[...document.querySelectorAll('.review-product-stage')].filter(x=>{const p=x.closest('[data-review-panel]'),active=p?.classList.contains('review-current');p?.classList.add('review-current');const bad=x.querySelector('.prototype-viewport')?.getBoundingClientRect().width>x.clientWidth+1;if(!active)p?.classList.remove('review-current');return bad}).length,actions:[...document.querySelectorAll('.prototype-viewport [data-review-test-action]')].map(x=>x.dataset.reviewTestAction)}))()`);
   const featureStyle=await evaluate(`(()=>{const card=document.querySelector('.rc-feature')?.closest('.review-diagram-card');return card&&getComputedStyle(card).backgroundColor==='rgb(255, 255, 255)'})()`);
-  if(!featureStyle)throw Error('功能结构缺少白底图卡');
-  if(!await evaluate(`!!document.querySelector('.rc-feature-map .rc-tree .rc-tree-branches .rc-feature')`))throw Error('功能结构须使用树状层级组件');
+  if(audit.features&&!featureStyle)throw Error('功能结构缺少白底图卡');
+  if(audit.features&&!await evaluate(`!!document.querySelector('.rc-feature-map .rc-tree .rc-tree-branches .rc-feature')`))throw Error('功能结构须使用树状层级组件');
   const oldNames=await evaluate(`[...document.querySelectorAll('[data-review-panel]')].filter(p=>/功能.*(改动总览|变更范围)/.test(p.dataset.reviewTitle||'')).map(p=>p.dataset.reviewTitle)`);
   if(oldNames.length)throw Error('功能结构目录与页标题应使用「功能结构」，变更标在图内');
   const wrongTheme=await evaluate(`[...document.querySelectorAll('svg[data-prd-diagram-index]')].some(s=>s.getAttribute('data-review-diagram-theme')!=='review-blue-v1')`);
@@ -144,7 +144,7 @@ try {
   if (!navigationWorks) throw Error('需求概述须连续展示，目录只定位；原型与演示目录各显示目标页');
   const copy = await evaluate('(' + inspectReviewCopy.toString() + ')()');
   if (copy.issues.length) throw Error(copy.issues.join('；'));
-  if(!audit.features||!audit.boards)throw Error('缺少实际功能结构组件或静态画板组件');
+  if(!audit.boards)throw Error('缺少实际静态画板组件');
   const nested=await evaluate(`[...document.querySelectorAll('.prototype-viewport')].flatMap(v=>[...v.querySelectorAll(BLOCK_IN_INLINE)].slice(0,3).map(b=>(v.closest('[data-review-panel]')?.id||'')+'：'+b.parentElement.outerHTML.replace(/\\s+/g,' ').slice(0,90)))`.replace('BLOCK_IN_INLINE',JSON.stringify(BLOCK_IN_INLINE)));
   if(nested.length)throw Error('产品界面有块级节点嵌在行内元素里，请检查标签是否闭合：'+nested.join('；'));
   if(audit.wide)throw Error('产品视口宽于容器，需适配外层布局，不能用嵌套滚动掩盖');

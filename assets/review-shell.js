@@ -14,7 +14,44 @@
    }
   }
   diagramGroups();
-  function navigation(){for(const nav of all('[data-review-nav]')){nav.replaceChildren();for(const page of pages().filter(p=>p.dataset.reviewPanel===nav.dataset.reviewNav)){const a=document.createElement('a');a.href='#'+encodeURIComponent(page.id);a.dataset.reviewLink=page.id;a.textContent=page.dataset.reviewTitle||page.id;nav.append(a)}}}
+  const prd = document.querySelector('.review-prd');
+  const featureSlot = prd?.querySelector('[data-prd-feature-slot]');
+  const featureTarget = prd?.querySelector('[data-prd-feature-target]');
+  if (featureSlot && featureTarget && !featureTarget.hasChildNodes()) featureTarget.append(featureSlot.content.cloneNode(true));
+  const prdHeadings = [...(prd?.querySelectorAll('h2[id],h3[id]') || [])];
+  const prdNav = document.querySelector('[data-review-nav="requirements"]');
+  const prdEntries = [];
+  function updatePrdNavigation() {
+   if (!prdEntries.length || prdNav.hidden) return;
+   const active = prdEntries.findLast(entry => entry.heading.getBoundingClientRect().top <= 195) || prdEntries[0];
+   for (const entry of prdEntries) {
+    if (entry === active) entry.link.setAttribute('aria-current', 'location');
+    else entry.link.removeAttribute('aria-current');
+    if (entry.children) entry.children.hidden = entry.chapter !== active.chapter;
+   }
+  }
+  function buildPrdNavigation(nav) {
+   prdEntries.length = 0;
+   let chapter, children;
+   for (const heading of prdHeadings) {
+    const link = document.createElement('a');
+    link.href = '#' + encodeURIComponent(heading.id);
+    link.dataset.prdJump = heading.id;
+    link.textContent = heading.textContent;
+    if (!chapter || heading.tagName === 'H2') {
+     chapter = document.createElement('div');
+     children = document.createElement('div');
+     children.className = 'review-prd-subnav';
+     chapter.append(link, children);
+     nav.append(chapter);
+     prdEntries.push({ heading, link, chapter, children });
+    } else {
+     children.append(link);
+     prdEntries.push({ heading, link, chapter });
+    }
+   }
+  }
+  function navigation(){for(const nav of all('[data-review-nav]')){nav.replaceChildren();if(nav===prdNav&&prdHeadings.length){buildPrdNavigation(nav);continue}for(const page of pages().filter(p=>p.dataset.reviewPanel===nav.dataset.reviewNav)){const a=document.createElement('a');a.href='#'+encodeURIComponent(page.id);a.dataset.reviewLink=page.id;a.textContent=page.dataset.reviewTitle||page.id;nav.append(a)}}}
   function show(id){
    const available=pages();if(!available.length)return;
    const page=available.find(p=>p.id===id)||available.find(p=>p.dataset.reviewPanel==='requirements')||available[0];
@@ -24,11 +61,21 @@
    all('[data-review-link]').forEach(a=>{const on=a.dataset.reviewLink===page.id;a.classList.toggle('active',on);if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
    const title=document.querySelector('[data-review-heading]');if(title)title.textContent=page.dataset.reviewPanel==='requirements'?'需求说明':(page.dataset.reviewTitle||page.id);
    history.replaceState(null,'','#'+encodeURIComponent(page.id));if(page.dataset.reviewPanel==='requirements'&&page.id!=='requirements-description')page.scrollIntoView({behavior:'instant',block:'start'});else window.scrollTo({top:0,behavior:'instant'});
+   updatePrdNavigation();
    document.dispatchEvent(new CustomEvent('review:pagechange',{detail:{id:page.id,panel:page.dataset.reviewPanel}}));
   }
-  document.addEventListener('click',e=>{const tab=e.target.closest('[data-review-tab]');if(tab){e.preventDefault();const p=pages().find(p=>p.dataset.reviewPanel===tab.dataset.reviewTab);if(p)show(p.id);return}const link=e.target.closest('[data-review-link]');if(link){e.preventDefault();show(link.dataset.reviewLink)}});
-  const route=()=>{let id;try{id=decodeURIComponent(location.hash.slice(1))}catch{id=''}show(id)};
-  window.addEventListener('hashchange',route);route(); window.addEventListener('scroll',()=>{const visible=pages().filter(p=>p.dataset.reviewPanel==='requirements'&&p.classList.contains('review-current'));if(!visible.length)return;let current=visible[0];for(const p of visible)if(p.getBoundingClientRect().top<=200)current=p;document.querySelectorAll('[data-review-nav="requirements"] [data-review-link]').forEach(a=>{const on=a.dataset.reviewLink===current.id;a.classList.toggle('active',on);if(on)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current')})},{passive:true});
+  function jumpToPrd(id) {
+   const heading = prdHeadings.find(item => item.id === id);
+   if (!heading) return false;
+   if (prdNav.hidden) show(prd.closest('[data-review-panel]').id);
+   heading.scrollIntoView({block:'start',behavior:'instant'});
+   updatePrdNavigation();
+   history.replaceState(null,'','#'+encodeURIComponent(id));
+   return true;
+  }
+  document.addEventListener('click',e=>{const jump=e.target.closest('[data-prd-jump]');if(jump&&jumpToPrd(jump.dataset.prdJump)){e.preventDefault();return}const tab=e.target.closest('[data-review-tab]');if(tab){e.preventDefault();const p=pages().find(p=>p.dataset.reviewPanel===tab.dataset.reviewTab);if(p)show(p.id);return}const link=e.target.closest('[data-review-link]');if(link){e.preventDefault();show(link.dataset.reviewLink)}});
+  const route=()=>{let id;try{id=decodeURIComponent(location.hash.slice(1))}catch{id=''}if(!prdHeadings.some(h=>h.id===id)){show(id);return}show(prd.closest('[data-review-panel]').id);jumpToPrd(id)};
+  window.addEventListener('hashchange',route);route(); window.addEventListener('scroll',updatePrdNavigation,{passive:true}); window.addEventListener('scroll',()=>{const visible=pages().filter(p=>p.dataset.reviewPanel==='requirements'&&p.classList.contains('review-current'));if(!visible.length)return;let current=visible[0];for(const p of visible)if(p.getBoundingClientRect().top<=200)current=p;document.querySelectorAll('[data-review-nav="requirements"] [data-review-link]').forEach(a=>{const on=a.dataset.reviewLink===current.id;a.classList.toggle('active',on);if(on)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current')})},{passive:true});
  }
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else boot();
 })();
