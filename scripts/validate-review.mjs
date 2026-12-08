@@ -94,6 +94,14 @@ try {
   }
   await wait(300);
   const audit=await evaluate(`(()=>({features:document.querySelectorAll('.rc-feature').length,boards:document.querySelectorAll('.rc-board').length,edges:document.querySelectorAll('.rc-edge').length,wide:[...document.querySelectorAll('.review-product-stage')].filter(x=>{const p=x.closest('[data-review-panel]'),active=p?.classList.contains('review-current');p?.classList.add('review-current');const bad=x.querySelector('.prototype-viewport')?.getBoundingClientRect().width>x.clientWidth+1;if(!active)p?.classList.remove('review-current');return bad}).length,actions:[...document.querySelectorAll('.prototype-viewport [data-review-test-action]')].map(x=>x.dataset.reviewTestAction)}))()`);
+  const featurePresent = await evaluate(`(() => {
+    const overview = [...document.querySelectorAll('[data-review-panel="requirements"]')];
+    return overview.some(panel => panel.hasAttribute('data-prd-feature-omitted') ||
+      panel.querySelector('.rc-feature-map .rc-tree-branches .rc-feature, ' +
+        '[data-prd-feature-diagram] svg, [data-prd-feature-diagram] img[src], ' +
+        'svg[data-prd-feature-diagram], img[data-prd-feature-diagram][src]'));
+  })()`);
+  if (!featurePresent) throw Error('需求概述缺少功能结构图：请复用 PRD 原图或补充树状图');
   const featureStyle=await evaluate(`(()=>{const card=document.querySelector('.rc-feature')?.closest('.review-diagram-card');return card&&getComputedStyle(card).backgroundColor==='rgb(255, 255, 255)'})()`);
   if(audit.features&&!featureStyle)throw Error('功能结构缺少白底图卡');
   if(audit.features&&!await evaluate(`!!document.querySelector('.rc-feature-map .rc-tree .rc-tree-branches .rc-feature')`))throw Error('功能结构须使用树状层级组件');
