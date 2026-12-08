@@ -8,11 +8,13 @@
   const currentScript = document.currentScript;
   if (currentScript) currentScript.dataset.protoEditorRuntime = '';
   const editableSelector = '[data-proto-edit]';
-  const storageKey = `proto-gen:draft:${location.pathname}:${document.title}`;
+  let storageKey = `proto-gen:draft:${location.pathname}:${document.title}`;
   const original = new Map();
   let editing = false;
   let dirty = false;
-
+  let fileHandle = null;
+  let embedded = {};
+  let patchData = {};
   const autoScopeSelector = '.prototype-viewport, .macos-window, .mobile-frame, .prd-panel, .rc-static-ui, [data-review-panel="requirements"]';
   const autoExcludeSelector = [
     '.proto-nav', '.toc-sidebar', '.section-label', '.flow-overview',
@@ -78,9 +80,9 @@
   };
 
   const css = `
-    .proto-editor-launcher{position:fixed;right:18px;bottom:18px;z-index:2147483640;height:38px;padding:0 15px;border:0;border-radius:999px;color:#fff;background:#635bff;font:600 13px/1 system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 24px rgb(99 91 255/.28)}
     .proto-editor-toolbar{position:fixed;left:50%;bottom:18px;z-index:2147483641;display:none;align-items:center;gap:8px;padding:8px;border:1px solid #dfe3e8;border-radius:10px;background:rgb(255 255 255/.96);box-shadow:0 12px 36px rgb(10 37 64/.18);transform:translateX(-50%);backdrop-filter:blur(12px);font:13px/1 system-ui,sans-serif}
-    body.proto-editor-active .proto-editor-toolbar{display:flex}body.proto-editor-active .proto-editor-launcher{display:none}
+    .proto-editor-toolbar.proto-editor-actions{display:flex;left:auto;right:18px;transform:none}body.proto-editor-active .proto-editor-toolbar{display:flex}body.proto-editor-active [data-action="edit"]{display:none}
+    @media(max-width:620px){body.proto-editor-active .proto-editor-toolbar:not(.proto-editor-actions){bottom:76px}}
     .proto-editor-toolbar button{height:34px;padding:0 13px;border:1px solid #d1d5db;border-radius:6px;background:#fff;color:#0a2540;font:500 13px/1 system-ui,sans-serif;cursor:pointer}.proto-editor-toolbar .primary{color:#fff;border-color:#635bff;background:#635bff}.proto-editor-toolbar .danger{color:#b42318}.proto-editor-status{padding:0 6px;color:#6b7280;white-space:nowrap}
     body.proto-editor-active ${editableSelector}{outline:1px dashed rgb(99 91 255/.48);outline-offset:3px;cursor:text}body.proto-editor-active ${editableSelector}:hover,body.proto-editor-active ${editableSelector}:focus{outline:2px solid #635bff;background:rgb(238 240 255/.72)}
     @media print{.proto-editor-launcher,.proto-editor-toolbar{display:none!important}}
@@ -90,16 +92,15 @@
   style.dataset.protoEditorUi = '';
   style.textContent = css;
 
-  const launcher = document.createElement('button');
-  launcher.type = 'button';
-  launcher.className = 'proto-editor-launcher';
-  launcher.dataset.protoEditorUi = '';
-  launcher.textContent = '编辑文案';
+  const outside = document.createElement('div');
+  outside.className = 'proto-editor-toolbar proto-editor-actions';
+  outside.dataset.protoEditorUi = '';
+  outside.innerHTML = '<button type="button" class="primary proto-editor-launcher" data-action="edit">编辑</button><button type="button" data-action="export">导出</button>';
 
   const toolbar = document.createElement('div');
   toolbar.className = 'proto-editor-toolbar';
   toolbar.dataset.protoEditorUi = '';
-  toolbar.innerHTML = '<span class="proto-editor-status">尚未修改</span><button type="button" data-action="done">完成编辑</button><button type="button" class="danger" data-action="reset">恢复初稿</button><button type="button" class="primary" data-action="export">导出评审版</button>';
+  toolbar.innerHTML = '<span class="proto-editor-status" role="status">尚未修改</span><button type="button" data-action="reset">恢复</button><button type="button" data-action="save">保存到现有文件</button><button type="button" class="primary" data-action="done">完成编辑</button>';
 
   const getValue = el => {
     const attr = el.dataset.protoEditAttr;
@@ -128,7 +129,7 @@
   const loadDraft = () => {
     try {
       const patch = JSON.parse(localStorage.getItem(storageKey));
-      applyPatch(patch);
+      patchData = {...embedded, ...(patch || {})};
       dirty = !!patch && Object.keys(patch).length > 0;
     } catch (error) { console.warn('proto-gen: 无法恢复文案草稿', error); }
   };
@@ -136,10 +137,13 @@
   const saveValue = (key, value) => {
     let patch = {};
     try { patch = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch {}
+    patch = {...patchData, ...patch};
     patch[key] = value;
-    localStorage.setItem(storageKey, JSON.stringify(patch));
+    patchData = patch;
+    try { localStorage.setItem(storageKey, JSON.stringify(patch)); } catch {}
     dirty = true;
-    status('已自动保存');
+    status('已保存至浏览器');
+
   };
 
   const setEditing = enabled => {
@@ -151,42 +155,63 @@
         el.spellcheck = false;
       }
     });
-    status(dirty ? '修改已保存' : '尚未修改');
+    status(dirty ? '已保存至浏览器' : '尚未修改');
   };
 
   const reset = () => {
-    if (!confirm('恢复 AI 初稿？当前文案修改将被清除。')) return;
+    if (!confirm('恢复到打开文件时的文案？')) return;
     original.forEach((value, key) => peers(key).forEach(el => setValue(el, value)));
     localStorage.removeItem(storageKey);
+    patchData = {...embedded};
+    applyPatch(patchData);
     dirty = false;
     status('已恢复初稿');
   };
 
-  const exportReview = () => {
+  const makeHtml = () => {
     const clone = document.documentElement.cloneNode(true);
-    clone.querySelectorAll('[data-proto-editor-ui],[data-proto-editor-runtime]').forEach(el => el.remove());
-    clone.querySelectorAll(editableSelector).forEach(el => {
-      el.removeAttribute('contenteditable');
-      el.removeAttribute('spellcheck');
-    });
+    clone.querySelectorAll('[data-proto-editor-ui]').forEach(el => el.remove());
+    clone.querySelectorAll(editableSelector).forEach(el => { el.removeAttribute('contenteditable'); el.removeAttribute('spellcheck'); });
     clone.querySelector('body')?.classList.remove('proto-editor-active');
-    const html = '<!doctype html>\n' + clone.outerHTML;
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${document.title.replace(/[\\/:*?"<>|]/g, '-') || 'prototype'}-评审版.html`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    status('评审版已导出');
+    clone.querySelector('#proto-edit-snapshot')?.remove();
+    const snapshot = document.createElement('script');
+    snapshot.type = 'application/json'; snapshot.id = 'proto-edit-snapshot';
+    snapshot.textContent = JSON.stringify(patchData).replace(/</g, '\\u003c');
+    clone.querySelector('head').append(snapshot);
+    return '<!doctype html>\n' + clone.outerHTML;
   };
+  const downloadHtml = () => {
+    const url = URL.createObjectURL(new Blob([makeHtml()], {type:'text/html;charset=utf-8'}));
+    const link = document.createElement('a'); link.href = url;
+    link.download = `${document.title.replace(/[\\/:*?"<>|]/g, '-') || 'prototype'}.html`;
+    link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status('已发起导出');
+  };
+  const saveFile = async () => {
+    if (!window.showOpenFilePicker) { status('当前环境不支持写回，请使用导出'); return; }
+    try {
+      if (!fileHandle) {
+        status('请选择要写回的现有 HTML');
+        const [selected] = await window.showOpenFilePicker({types:[{description:'HTML',accept:{'text/html':['.html','.htm']}}], excludeAcceptAllOption:true});
+        if (location.protocol === 'file:' && selected.name !== decodeURIComponent(location.pathname.split('/').pop())) {
+          status('请选择当前打开的 HTML 文件');
+          return;
+        }
+        fileHandle = selected;
+      }
+      const writable = await fileHandle.createWritable(); await writable.write(makeHtml()); await writable.close();
+      dirty = false; status('已保存到文件');
+    } catch (error) { if (error.name !== 'AbortError') status('保存失败，请使用导出'); }
+  };
+  outside.addEventListener('click', event => { if(event.target.dataset.action === 'edit') setEditing(true); if(event.target.dataset.action === 'export') downloadHtml(); });
 
-  launcher.addEventListener('click', () => setEditing(true));
+
   toolbar.addEventListener('click', event => {
     const action = event.target.dataset.action;
+    if (action === 'save') saveFile();
     if (action === 'done') setEditing(false);
     if (action === 'reset') reset();
-    if (action === 'export') exportReview();
+
   });
 
   document.addEventListener('input', event => {
@@ -208,14 +233,23 @@
     saveValue(el.dataset.protoEdit, value.trim());
   }, true);
 
-  const refresh = () => { autoBind(); captureOriginal(); loadDraft(); if(editing) setEditing(true); };
+  const refresh = () => { autoBind(); captureOriginal(); applyPatch(patchData); if(editing) setEditing(true); };
   let queued=false;
   const init = () => {
+    const snapshot = document.getElementById('proto-edit-snapshot')?.textContent;
+    if (snapshot) {
+      try { embedded = JSON.parse(snapshot); } catch {}
+      let revision = 0;
+      for (const char of snapshot) revision = (Math.imul(31, revision) + char.codePointAt(0)) | 0;
+      storageKey += ':' + revision.toString(36);
+    }
+    patchData = {...embedded};
     autoBind();
     captureOriginal();
     loadDraft();
+    applyPatch(patchData);
     document.head.append(style);
-    document.body.append(launcher, toolbar);
+    document.body.append(toolbar, outside);
     document.addEventListener('proto:rendered',refresh);
     const observer=new MutationObserver(records=>{
       const added=records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1&&!n.closest('[data-proto-editor-ui]')&&(n.matches(autoScopeSelector)||n.querySelector(autoScopeSelector)||n.closest(autoScopeSelector))));

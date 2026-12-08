@@ -187,7 +187,7 @@ try {
       return {
         html,
         missing: plan.filter(item => doc.querySelector('#' + CSS.escape(item.section) + ' [data-proto-edit="' + CSS.escape(item.key) + '"]')?.textContent !== item.marker).map(item => item.section + '/' + item.type),
-        tools: doc.querySelectorAll('[data-proto-editor-ui], [data-proto-editor-runtime], .proto-editor-launcher, .proto-editor-toolbar').length,
+        tools: doc.querySelectorAll('[data-proto-editor-ui], .proto-editor-launcher, .proto-editor-toolbar').length,
         editAttributes: doc.querySelectorAll('[contenteditable], [spellcheck]').length,
         active: doc.body.classList.contains('proto-editor-active')
       };
@@ -198,7 +198,7 @@ try {
   const exported = await evaluate('(' + checkExport.toString() + ')(' + JSON.stringify(editPlan) + ')');
   if (exported.error) failures.push(exported.error);
   if (exported.missing?.length) failures.push('导出文案丢失：' + exported.missing.join(', '));
-  if (exported.tools) failures.push('导出文件残留编辑工具或运行时');
+  if (exported.tools) failures.push('导出文件残留运行时生成的编辑控件');
   if (exported.editAttributes || exported.active) failures.push('导出文件残留编辑态属性');
   if (failures.length) throw new Error(failures.join('；'));
 
@@ -223,6 +223,19 @@ try {
     await wait(125);
   }
   if (!reopened) throw new Error('导出文件重开超时：' + await evaluate('location.href + " / " + document.readyState'));
+  const reopenedAudit = await evaluate(`(() => {
+    const plan = ${JSON.stringify(editPlan)};
+    const snapshot = JSON.parse(document.querySelector('#proto-edit-snapshot')?.textContent || '{}');
+    const missing = plan.filter(item => snapshot[item.key] !== item.marker);
+    const renderedMissing = plan.filter(item => ['normal','prd','review-area'].includes(item.type)
+      && ![...(document.getElementById(item.section)?.querySelectorAll('[data-proto-edit]') || [])]
+        .some(el => el.dataset.protoEdit === item.key && el.textContent === item.marker));
+    const edit = document.querySelector('[data-proto-editor-ui] [data-action="edit"]');
+    edit?.click();
+    return {missing, renderedMissing, editing: document.body.classList.contains('proto-editor-active')};
+  })()`);
+  if (reopenedAudit.missing.length || !reopenedAudit.editing) throw new Error('导出重开后缺少文案快照或无法继续编辑');
+  if (reopenedAudit.renderedMissing.length) throw new Error('导出重开后页面未显示新文案：' + reopenedAudit.renderedMissing.map(item => item.section + '/' + item.type).join(', '));
   const exportErrors = await evaluate('window.__reviewExportErrors');
   if (exportErrors.length) throw new Error('导出文件重开时脚本报错：' + exportErrors.join('；'));
 
